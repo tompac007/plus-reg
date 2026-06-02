@@ -2379,7 +2379,51 @@ function FindProxyForURL(url, host) {
         return code;
       }
 
-      function collectCandidates(value, path = '') {
+      const timeKeyPattern = /(recv|receiv|create|created|send|sent|time|date|timestamp|datetime)/i;
+
+      function parseTimeValue(value) {
+        if (value === null || value === undefined) {
+          return NaN;
+        }
+        if (typeof value === 'number') {
+          return Number.isFinite(value) ? value : NaN;
+        }
+        const text = String(value).trim();
+        if (!text) {
+          return NaN;
+        }
+        if (/^\d{10,13}$/.test(text)) {
+          return Number(text);
+        }
+        const isoLike = Date.parse(text.replace(' ', 'T'));
+        if (!Number.isNaN(isoLike)) {
+          return isoLike;
+        }
+        const direct = Date.parse(text);
+        return Number.isNaN(direct) ? NaN : direct;
+      }
+
+      // The nearest enclosing message object usually carries the receive time
+      // (e.g. recv_time). Use it so we can prefer the most recent SMS instead of
+      // whichever code appears first in document order.
+      function getObjectTime(obj) {
+        let time = NaN;
+        for (const [key, value] of Object.entries(obj)) {
+          if (!timeKeyPattern.test(key)) {
+            continue;
+          }
+          if (typeof value !== 'string' && typeof value !== 'number') {
+            continue;
+          }
+          const parsed = parseTimeValue(value);
+          if (!Number.isNaN(parsed)) {
+            time = Number.isNaN(time) ? parsed : Math.max(time, parsed);
+          }
+        }
+        return time;
+      }
+
+      function collectCandidates(value, path = '', inheritedTime = NaN) {
         if (value === null || value === undefined) {
           return [];
         }
@@ -2389,6 +2433,7 @@ function FindProxyForURL(url, host) {
             key: String(path).split('.').pop() || '',
             path,
             text,
+            time: inheritedTime,
           }] : [];
         }
         if (typeof value !== 'object') {
@@ -2399,10 +2444,12 @@ function FindProxyForURL(url, host) {
         }
         seen.add(value);
         if (Array.isArray(value)) {
-          return value.flatMap((item, index) => collectCandidates(item, `${path}[${index}]`));
+          return value.flatMap((item, index) => collectCandidates(item, `${path}[${index}]`, inheritedTime));
         }
+        const objectTime = getObjectTime(value);
+        const effectiveTime = Number.isNaN(objectTime) ? inheritedTime : objectTime;
         return Object.entries(value).flatMap(([key, child]) => (
-          collectCandidates(child, path ? `${path}.${key}` : key)
+          collectCandidates(child, path ? `${path}.${key}` : key, effectiveTime)
         ));
       }
 
@@ -2425,32 +2472,64 @@ function FindProxyForURL(url, host) {
         return '';
       }
 
-      const candidates = collectCandidates(payload);
-
-      for (const candidate of candidates) {
-        const code = extractContextualCode(candidate.text);
-        if (code) {
-          return code;
+      // Among all extracted codes, prefer the one from the message with the latest
+      // timestamp; a timestamped message always beats an untimed one, and ties fall
+      // back to document order (later wins). This stops us from returning an older,
+      // already-expired code when the relay returns a list of past messages.
+      function pickLatestCode(entries) {
+        let best = null;
+        for (const entry of entries) {
+          if (!best) {
+            best = entry;
+            continue;
+          }
+          const entryTimed = !Number.isNaN(entry.time);
+          const bestTimed = !Number.isNaN(best.time);
+          if (entryTimed && bestTimed) {
+            if (entry.time > best.time || (entry.time === best.time && entry.order > best.order)) {
+              best = entry;
+            }
+          } else if (entryTimed && !bestTimed) {
+            best = entry;
+          } else if (!entryTimed && !bestTimed && entry.order > best.order) {
+            best = entry;
+          }
         }
+        return best ? best.code : '';
       }
 
-      for (const candidate of candidates) {
+      const candidates = collectCandidates(payload);
+
+      const contextualEntries = [];
+      candidates.forEach((candidate, index) => {
+        const code = extractContextualCode(candidate.text);
+        if (code) {
+          contextualEntries.push({ code, time: candidate.time, order: index });
+        }
+      });
+      const contextualCode = pickLatestCode(contextualEntries);
+      if (contextualCode) {
+        return contextualCode;
+      }
+
+      const exactEntries = [];
+      candidates.forEach((candidate, index) => {
         const key = String(candidate.key || '');
         const path = String(candidate.path || '');
         const isRootText = !path;
         if (!isRootText && (!trustedTextKeyPattern.test(key) || metadataKeyPattern.test(key) || metadataKeyPattern.test(path))) {
-          continue;
+          return;
         }
         const match = candidate.text.match(exactCodePattern);
         if (match) {
           const code = normalizeCandidateCode(match[1]);
           if (code) {
-            return code;
+            exactEntries.push({ code, time: candidate.time, order: index });
           }
         }
-      }
+      });
 
-      return '';
+      return pickLatestCode(exactEntries);
     }
 
     function collectHostedCheckoutPayloadTextCandidates(value, path = '', seen = new Set()) {
