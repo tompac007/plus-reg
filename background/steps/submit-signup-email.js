@@ -531,7 +531,7 @@
           source: 'background',
           payload: { visibleStep: 2 },
         }, {
-          timeoutMs: 20000,
+          timeoutMs: 45000,
           retryDelayMs: 700,
           logMessage: '步骤 2：注册页正在加载，正在重试切换到密码页...',
         });

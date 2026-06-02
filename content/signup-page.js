@@ -1337,6 +1337,43 @@ async function waitForSignupPasswordPageAfterSwitch(timeout = 12000) {
   return snapshot;
 }
 
+// Wait until the one-time-code page is fully rendered and its "使用密码继续" entry
+// has been present and stable for a short window before we click it. Clicking the
+// entry while the auth SPA is still bootstrapping makes auth.openai.com return
+// HTTP 500, so we let the page settle and only proceed once the trigger looks stable.
+async function waitForSignupEntryStableForPasswordSwitch(timeout = 10000) {
+  const start = Date.now();
+  const requiredStableChecks = 4;
+  let stableChecks = 0;
+  let snapshot = inspectSignupEntryState();
+
+  while (Date.now() - start < timeout) {
+    throwIfStopped();
+    snapshot = inspectSignupEntryState();
+
+    if (snapshot.state === 'password_page' && snapshot.passwordInput) {
+      return { ready: true, snapshot };
+    }
+
+    const documentReady = typeof document === 'undefined' || document.readyState === 'complete';
+    const onCodePage = snapshot.state === 'verification_page' || snapshot.state === 'phone_verification_page';
+    const hasTrigger = Boolean(findSignupUsePasswordTrigger());
+
+    if (documentReady && onCodePage && hasTrigger) {
+      stableChecks += 1;
+      if (stableChecks >= requiredStableChecks) {
+        return { ready: true, snapshot };
+      }
+    } else {
+      stableChecks = 0;
+    }
+
+    await sleep(300);
+  }
+
+  return { ready: false, snapshot };
+}
+
 // When OpenAI lands the signup flow directly on the one-time-code page, it still
 // offers a "使用密码继续 / Continue with password" entry. Click it so the password
 // step is not skipped and the exported account actually has a usable password.
@@ -1355,27 +1392,48 @@ async function switchSignupToPasswordPage(payload = {}) {
     return { switched: true, state: 'password_page', url: snapshot.url || location.href };
   }
 
-  const trigger = findSignupUsePasswordTrigger();
-  if (!trigger) {
-    return { switched: false, state: snapshot.state || '', url: location.href };
+  // Let the one-time-code page finish bootstrapping before touching "使用密码继续".
+  // Clicking too early races the auth SPA and makes auth.openai.com return HTTP 500.
+  const readiness = await waitForSignupEntryStableForPasswordSwitch(10000);
+  snapshot = readiness.snapshot || inspectSignupEntryState();
+  if (snapshot.state === 'password_page' && snapshot.passwordInput) {
+    return { switched: true, state: 'password_page', url: snapshot.url || location.href };
   }
 
-  log(`步骤 ${step}：检测到“使用密码继续”入口，正在切换到密码页以设置账号密码...`, 'info', { step, stepKey: 'submit-signup-email' });
-  await humanPause(350, 900);
-  await performOperationWithDelay({ stepKey: 'submit-signup-email', kind: 'click', label: 'switch-to-password' }, async () => {
-    simulateClick(trigger);
-  });
-  await sleep(800);
+  const maxAttempts = 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    throwIfStopped();
 
-  snapshot = await waitForSignupPasswordPageAfterSwitch(12000);
-  const switched = snapshot.state === 'password_page' && Boolean(snapshot.passwordInput);
-  if (switched) {
-    log(`步骤 ${step}：已切换到密码页。`, 'info', { step, stepKey: 'submit-signup-email' });
-  } else {
-    log(`步骤 ${step}：点击“使用密码继续”后仍未进入密码页（当前为 ${snapshot.state || 'unknown'}）。`, 'warn', { step, stepKey: 'submit-signup-email' });
+    const trigger = findSignupUsePasswordTrigger();
+    if (!trigger) {
+      if (attempt < maxAttempts) {
+        await sleep(1200);
+        continue;
+      }
+      return { switched: false, state: snapshot.state || '', url: location.href };
+    }
+
+    log(`步骤 ${step}：检测到“使用密码继续”入口，正在切换到密码页以设置账号密码...${attempt > 1 ? `（第 ${attempt} 次）` : ''}`, 'info', { step, stepKey: 'submit-signup-email' });
+    await humanPause(1200, 2200);
+    await performOperationWithDelay({ stepKey: 'submit-signup-email', kind: 'click', label: 'switch-to-password' }, async () => {
+      simulateClick(trigger);
+    });
+    await sleep(1000);
+
+    snapshot = await waitForSignupPasswordPageAfterSwitch(12000);
+    if (snapshot.state === 'password_page' && snapshot.passwordInput) {
+      log(`步骤 ${step}：已切换到密码页。`, 'info', { step, stepKey: 'submit-signup-email' });
+      return { switched: true, state: 'password_page', url: snapshot.url || location.href };
+    }
+
+    if (attempt < maxAttempts) {
+      log(`步骤 ${step}：点击“使用密码继续”后仍未进入密码页（当前为 ${snapshot.state || 'unknown'}），稍后重试...`, 'warn', { step, stepKey: 'submit-signup-email' });
+      await sleep(1500);
+    }
   }
 
-  return { switched, state: snapshot.state || '', url: snapshot.url || location.href };
+  log(`步骤 ${step}：点击“使用密码继续”后仍未进入密码页（当前为 ${snapshot.state || 'unknown'}）。`, 'warn', { step, stepKey: 'submit-signup-email' });
+  return { switched: false, state: snapshot.state || '', url: snapshot.url || location.href };
 }
 
 async function fillSignupEmailAndContinue(email, step) {
