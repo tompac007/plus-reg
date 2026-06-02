@@ -499,9 +499,13 @@
         await addLog(`步骤 2：邮箱 ${resolvedEmail} 已提交，正在等待页面加载并确认下一步入口...`);
       }
 
-      const landingResult = await ensureSignupPostEmailPageReadyInTab(signupTabId, 2, {
+      let landingResult = await ensureSignupPostEmailPageReadyInTab(signupTabId, 2, {
         skipUrlWait: Boolean(step2Result?.alreadyOnPasswordPage),
       });
+
+      if (landingResult?.state === 'verification_page') {
+        landingResult = await ensureSignupPasswordStepNotSkipped(signupTabId, landingResult);
+      }
 
       await completeNodeFromBackground('submit-signup-email', {
         email: resolvedEmail,
@@ -511,6 +515,46 @@
         nextSignupUrl: landingResult?.url || step2Result?.url || '',
         skippedPasswordStep: landingResult?.state === 'verification_page',
       });
+    }
+
+    // OpenAI now often lands the signup flow straight on the one-time-code page,
+    // which would skip the password step and leave the exported account without a
+    // usable password. Try to switch to the "使用密码继续 / Continue with password"
+    // entry so step 3 runs normally; fall back to the original behaviour otherwise.
+    async function ensureSignupPasswordStepNotSkipped(signupTabId, landingResult) {
+      await addLog('步骤 2：提交邮箱后落在一次性验证码页，正在尝试切换到“使用密码继续”以设置账号密码...', 'warn');
+
+      let switchResult = null;
+      try {
+        switchResult = await sendToContentScriptResilient('signup-page', {
+          type: 'SWITCH_SIGNUP_TO_PASSWORD',
+          source: 'background',
+          payload: { visibleStep: 2 },
+        }, {
+          timeoutMs: 20000,
+          retryDelayMs: 700,
+          logMessage: '步骤 2：注册页正在加载，正在重试切换到密码页...',
+        });
+      } catch (error) {
+        await addLog(`步骤 2：切换到密码页失败：${getErrorMessage(error)}，将回退到一次性验证码流程。`, 'warn');
+        return landingResult;
+      }
+
+      if (switchResult?.error) {
+        await addLog(`步骤 2：切换到密码页出错：${getErrorMessage(switchResult.error)}，将回退到一次性验证码流程。`, 'warn');
+        return landingResult;
+      }
+
+      if (switchResult?.switched && switchResult?.state === 'password_page') {
+        await addLog('步骤 2：已切换到密码页，步骤 3 将正常设置账号密码。', 'ok');
+        return {
+          state: 'password_page',
+          url: switchResult.url || landingResult?.url || '',
+        };
+      }
+
+      await addLog('步骤 2：未找到“使用密码继续”入口或切换失败，将回退到一次性验证码流程。', 'warn');
+      return landingResult;
     }
 
     async function executeStep2(state) {

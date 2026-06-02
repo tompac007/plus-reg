@@ -51,6 +51,7 @@
     'phoneVerificationEnabled',
     'plusAccountAccessStrategy',
     'plusModeEnabled',
+    'plusSubscriptionOnlyEnabled',
     'signupMethod',
   ]);
 
@@ -267,6 +268,7 @@
         contributionMode: flowState.supportsContributionMode && Boolean(state?.contributionMode),
         phoneVerificationEnabled: flowState.supportsPhoneVerificationSettings && Boolean(state?.phoneVerificationEnabled),
         plusModeEnabled: flowState.supportsPlusMode && Boolean(state?.plusModeEnabled),
+        plusSubscriptionOnlyEnabled: flowState.supportsPlusMode && Boolean(state?.plusSubscriptionOnlyEnabled),
         settingsMenuLocked: Boolean(options?.settingsMenuLocked ?? state?.settingsMenuLocked),
       };
       const requestedPlusAccountAccessStrategy = normalizePlusAccountAccessStrategyForPanel(
@@ -354,6 +356,7 @@
           panelMode: effectivePanelMode,
           plusAccountAccessStrategy: effectivePlusAccountAccessStrategy,
           plusModeEnabled: runtimeLocks.plusModeEnabled,
+          plusSubscriptionOnlyEnabled: runtimeLocks.plusSubscriptionOnlyEnabled,
           signupMethod: effectiveSignupMethod,
         },
         availablePlusAccountAccessStrategies,

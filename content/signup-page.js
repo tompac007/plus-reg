@@ -41,6 +41,7 @@ if (document.documentElement.getAttribute(SIGNUP_PAGE_LISTENER_SENTINEL) !== '1'
       || message.type === 'ENSURE_SIGNUP_ENTRY_READY'
       || message.type === 'ENSURE_SIGNUP_PHONE_ENTRY_READY'
       || message.type === 'ENSURE_SIGNUP_PASSWORD_PAGE_READY'
+      || message.type === 'SWITCH_SIGNUP_TO_PASSWORD'
       || message.type === 'READ_CHATGPT_SESSION_EXPORT_DATA'
     ) {
       resetStopState();
@@ -153,6 +154,8 @@ async function handleCommand(message) {
       return await ensureSignupPhoneEntryReady();
     case 'ENSURE_SIGNUP_PASSWORD_PAGE_READY':
       return await ensureSignupPasswordPageReady();
+    case 'SWITCH_SIGNUP_TO_PASSWORD':
+      return await switchSignupToPasswordPage(message.payload || {});
     case 'READ_CHATGPT_SESSION_EXPORT_DATA':
       return await readChatGptSessionExportData();
     case 'STEP8_FIND_AND_CLICK':
@@ -194,6 +197,7 @@ const LOGIN_EXTERNAL_IDP_PATTERN = /google|microsoft|apple|sso|single\s+sign[-\s
 const LOGIN_CODE_ONLY_ACTION_PATTERN = /one[-\s]*time|passcode|use\s+(?:a\s+)?code|验证码|一次性/i;
 
 const RESEND_VERIFICATION_CODE_PATTERN = /重新发送(?:验证码)?|再次发送(?:验证码)?|重发(?:验证码)?|未收到(?:验证码|邮件)|resend(?:\s+code)?|send\s+(?:a\s+)?new\s+code|send\s+(?:it\s+)?again|request\s+(?:a\s+)?new\s+code|didn'?t\s+receive/i;
+const SIGNUP_USE_PASSWORD_PATTERN = /使用密码继续|改用密码(?:继续|登录|注册)?|继续使用密码|使用密码(?:登录|注册|继续)|用密码继续|密码继续|continue\s+with\s+(?:a\s+)?password|use\s+(?:a\s+)?password(?:\s+instead)?|sign\s+(?:in|up)\s+with\s+(?:a\s+)?password/i;
 const PHONE_RESEND_SERVER_ERROR_PREFIX = 'PHONE_RESEND_SERVER_ERROR::';
 const CONTACT_VERIFICATION_SERVER_ERROR_PATTERN = /this\s+page\s+isn['’]?t\s+working|currently\s+unable\s+to\s+handle\s+this\s+request|http\s+error\s+500|500\s+internal\s+server\s+error/i;
 
@@ -270,6 +274,24 @@ function findOneTimeCodeLoginTrigger() {
       .trim();
 
     if (text && ONE_TIME_CODE_LOGIN_PATTERN.test(text)) {
+      return el;
+    }
+  }
+
+  return null;
+}
+
+function findSignupUsePasswordTrigger() {
+  const candidates = document.querySelectorAll(
+    'button, a, [role="button"], [role="link"], input[type="button"], input[type="submit"]'
+  );
+
+  for (const el of candidates) {
+    if (!isVisibleElement(el)) continue;
+    if (!isActionEnabled(el)) continue;
+
+    const text = getActionText(el);
+    if (text && SIGNUP_USE_PASSWORD_PATTERN.test(text)) {
       return el;
     }
   }
@@ -1297,6 +1319,63 @@ async function ensureSignupPasswordPageReady(timeout = 20000) {
   }
 
   throw new Error('等待进入密码页超时。URL: ' + location.href);
+}
+
+async function waitForSignupPasswordPageAfterSwitch(timeout = 12000) {
+  const start = Date.now();
+  let snapshot = inspectSignupEntryState();
+
+  while (Date.now() - start < timeout) {
+    throwIfStopped();
+    snapshot = inspectSignupEntryState();
+    if (snapshot.state === 'password_page' && snapshot.passwordInput) {
+      return snapshot;
+    }
+    await sleep(250);
+  }
+
+  return snapshot;
+}
+
+// When OpenAI lands the signup flow directly on the one-time-code page, it still
+// offers a "使用密码继续 / Continue with password" entry. Click it so the password
+// step is not skipped and the exported account actually has a usable password.
+async function switchSignupToPasswordPage(payload = {}) {
+  const performOperationWithDelay = typeof getOperationDelayRunner === 'function'
+    ? getOperationDelayRunner()
+    : async (metadata, operation) => {
+        const rootScope = typeof window !== 'undefined' ? window : globalThis;
+        const gate = rootScope?.CodexOperationDelay?.performOperationWithDelay;
+        return typeof gate === 'function' ? gate(metadata, operation) : operation();
+      };
+  const step = Math.floor(Number(payload?.visibleStep || payload?.step) || 0) || 2;
+
+  let snapshot = inspectSignupEntryState();
+  if (snapshot.state === 'password_page' && snapshot.passwordInput) {
+    return { switched: true, state: 'password_page', url: snapshot.url || location.href };
+  }
+
+  const trigger = findSignupUsePasswordTrigger();
+  if (!trigger) {
+    return { switched: false, state: snapshot.state || '', url: location.href };
+  }
+
+  log(`步骤 ${step}：检测到“使用密码继续”入口，正在切换到密码页以设置账号密码...`, 'info', { step, stepKey: 'submit-signup-email' });
+  await humanPause(350, 900);
+  await performOperationWithDelay({ stepKey: 'submit-signup-email', kind: 'click', label: 'switch-to-password' }, async () => {
+    simulateClick(trigger);
+  });
+  await sleep(800);
+
+  snapshot = await waitForSignupPasswordPageAfterSwitch(12000);
+  const switched = snapshot.state === 'password_page' && Boolean(snapshot.passwordInput);
+  if (switched) {
+    log(`步骤 ${step}：已切换到密码页。`, 'info', { step, stepKey: 'submit-signup-email' });
+  } else {
+    log(`步骤 ${step}：点击“使用密码继续”后仍未进入密码页（当前为 ${snapshot.state || 'unknown'}）。`, 'warn', { step, stepKey: 'submit-signup-email' });
+  }
+
+  return { switched, state: snapshot.state || '', url: snapshot.url || location.href };
 }
 
 async function fillSignupEmailAndContinue(email, step) {
