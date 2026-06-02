@@ -187,6 +187,20 @@
       && normalizePlusAccountAccessStrategy(options?.plusAccountAccessStrategy) === PLUS_ACCOUNT_ACCESS_STRATEGY_PHONE_BIND_OAUTH;
   }
 
+  // "仅完成 Plus 订阅" mode: treat the Plus subscription success step as the final
+  // checkpoint and skip every account-access tail step (OAuth login, 接码,
+  // platform binding, etc.). Orthogonal to the access strategy / panel mode.
+  function isPlusSubscriptionOnlyEnabled(options = {}) {
+    return isPlusModeEnabled(options) && Boolean(options?.plusSubscriptionOnlyEnabled);
+  }
+
+  function resolvePlusSubscriptionOnlyDefinitions(options = {}) {
+    if (shouldTreatHostedCheckoutAsFinalStep({ ...options, plusModeEnabled: true })) {
+      return PLUS_PAYPAL_HOSTED_CHECKOUT_PREFIX_STEP_DEFINITIONS;
+    }
+    return PLUS_PAYPAL_PREFIX_STEP_DEFINITIONS;
+  }
+
   function createOpenAiSteps(prefixSteps, startId, startOrder, signupMethod = SIGNUP_METHOD_EMAIL, options = {}) {
     const sessionTailFactory = resolvePlusSessionImportTail(options, signupMethod);
     const tailSteps = sessionTailFactory
@@ -398,6 +412,9 @@
       : getResolvedSignupMethod(options);
     const reloginAfterBindEmail = signupMethod === SIGNUP_METHOD_PHONE
       && isPhoneSignupReloginAfterBindEmailEnabled(options);
+    if (isPlusSubscriptionOnlyEnabled(options)) {
+      return resolvePlusSubscriptionOnlyDefinitions(options);
+    }
     if (panelMode === LOCAL_CPA_JSON_NO_RT_PANEL_MODE) {
       return [
         ...PLUS_PAYPAL_HOSTED_CHECKOUT_PREFIX_STEP_DEFINITIONS,
@@ -784,6 +801,7 @@
     getWorkflow,
     hasFlow,
     isPlusModeEnabled,
+    isPlusSubscriptionOnlyEnabled,
     normalizePlusAccountAccessStrategy,
     normalizeActiveFlowId,
     normalizePlusPaymentMethod,

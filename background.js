@@ -860,6 +860,7 @@ function getStepDefinitionsForState(state = {}) {
       plusModeEnabled: isPlusModeState(state),
       plusPaymentMethod: normalizePlusPaymentMethod(state?.plusPaymentMethod),
       plusAccountAccessStrategy: normalizePlusAccountAccessStrategyForState(state),
+      plusSubscriptionOnlyEnabled: Boolean(state?.plusSubscriptionOnlyEnabled),
       signupMethod: getSignupMethodForStepDefinitions(state),
       phoneSignupReloginAfterBindEmailEnabled: Boolean(state?.phoneSignupReloginAfterBindEmailEnabled),
     });
@@ -1095,6 +1096,7 @@ const PERSISTED_SETTING_DEFAULTS = {
   codex2apiAdminKey: '',
   customPassword: '',
   plusModeEnabled: true,
+  plusSubscriptionOnlyEnabled: false,
   plusPaymentMethod: DEFAULT_PLUS_PAYMENT_METHOD,
   plusAccountAccessStrategy: PLUS_ACCOUNT_ACCESS_STRATEGY_OAUTH,
   plusCheckoutMode: 'us_pp',
@@ -3996,6 +3998,7 @@ function normalizePersistentSettingValue(key, value) {
     case 'freePhoneReuseEnabled':
     case 'freePhoneReuseAutoEnabled':
     case 'plusModeEnabled':
+    case 'plusSubscriptionOnlyEnabled':
       return Boolean(value);
     case 'phoneSmsProvider':
       return normalizePhoneSmsProvider(value);

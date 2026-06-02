@@ -183,6 +183,8 @@ const inputCodex2ApiAdminKey = document.getElementById('input-codex2api-admin-ke
 const rowCustomPassword = document.getElementById('row-custom-password');
 const rowPlusMode = document.getElementById('row-plus-mode');
 const inputPlusModeEnabled = document.getElementById('input-plus-mode-enabled');
+const rowPlusSubscriptionOnly = document.getElementById('row-plus-subscription-only');
+const inputPlusSubscriptionOnlyEnabled = document.getElementById('input-plus-subscription-only-enabled');
 const plusCheckoutModeSwitchGroup = document.getElementById('plus-checkout-mode-switch-group');
 const inputPlusCheckoutModeUs = document.getElementById('input-plus-checkout-mode-us');
 const inputPlusCheckoutModeJp = document.getElementById('input-plus-checkout-mode-jp');
@@ -5052,6 +5054,9 @@ function collectSettingsPayload() {
     codex2apiUrl: inputCodex2ApiUrl.value.trim(),
     codex2apiAdminKey: inputCodex2ApiAdminKey.value.trim(),
     plusModeEnabled: fixedPlusModeEnabled,
+    plusSubscriptionOnlyEnabled: typeof inputPlusSubscriptionOnlyEnabled !== 'undefined' && inputPlusSubscriptionOnlyEnabled
+      ? Boolean(inputPlusSubscriptionOnlyEnabled.checked)
+      : Boolean(latestState?.plusSubscriptionOnlyEnabled),
     plusPaymentMethod,
     plusCheckoutMode: selectedPlusCheckoutMode,
     plusCheckoutProfiles: nextPlusCheckoutProfiles,
@@ -12250,6 +12255,9 @@ function applySettingsState(state) {
       ? Boolean(state.phoneVerificationEnabled)
       : DEFAULT_PHONE_VERIFICATION_ENABLED;
   }
+  if (inputPlusSubscriptionOnlyEnabled) {
+    inputPlusSubscriptionOnlyEnabled.checked = Boolean(state?.plusSubscriptionOnlyEnabled);
+  }
   if (typeof setSignupMethod === 'function') {
     setSignupMethod(state?.signupMethod || DEFAULT_SIGNUP_METHOD);
   }
@@ -18305,6 +18313,17 @@ inputPlusCheckoutCloudConversionEnabled?.addEventListener('change', () => {
   markSettingsDirty(true);
   saveSettings({ silent: true }).catch(() => { });
 });
+inputPlusSubscriptionOnlyEnabled?.addEventListener('change', () => {
+  showToast(
+    inputPlusSubscriptionOnlyEnabled.checked
+      ? 'Plus 订阅成功即算注册成功，将跳过接码及后续步骤'
+      : '已恢复完整流程（订阅成功后继续接码及平台绑定）',
+    'info',
+    1800
+  );
+  markSettingsDirty(true);
+  saveSettings({ silent: true }).catch(() => { });
+});
 inputPlusCheckoutCloudConversionApiUrl?.addEventListener('input', () => {
   validatePlusCheckoutCloudConversionConfig();
   markSettingsDirty(true);
@@ -19873,6 +19892,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       }
       if (message.payload.phoneVerificationEnabled !== undefined && inputPhoneVerificationEnabled) {
         inputPhoneVerificationEnabled.checked = Boolean(message.payload.phoneVerificationEnabled);
+      }
+      if (message.payload.plusSubscriptionOnlyEnabled !== undefined && inputPlusSubscriptionOnlyEnabled) {
+        inputPlusSubscriptionOnlyEnabled.checked = Boolean(message.payload.plusSubscriptionOnlyEnabled);
       }
       if (message.payload.signupMethod !== undefined) {
         setSignupMethod(message.payload.signupMethod);
